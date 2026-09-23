@@ -1,11 +1,23 @@
 -- ★言語追加時はここにサーバー名を追加するだけ
-local servers = { "clangd", "marksman", "csharp_ls", "lemminx" }
+local servers = { "clangd", "marksman", "csharp_ls", "lemminx", "pyright", "ruff" }
+
+-- ★フォーマッター・リンター追加時はここに追加
+local tools = { "prettier" }
 
 return {
   {
     "williamboman/mason.nvim",
     config = function()
       require("mason").setup()
+    end,
+  },
+  {
+    "WhoIsSethDaniel/mason-tool-installer.nvim",
+    dependencies = { "williamboman/mason.nvim" },
+    config = function()
+      require("mason-tool-installer").setup({
+        ensure_installed = tools,
+      })
     end,
   },
   {
