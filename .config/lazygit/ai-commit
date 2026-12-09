@@ -4,6 +4,31 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+EXCLUDED_DIFF_PATTERNS = [
+    ":(top)",
+    ":(top,exclude)*.lock",
+    ":(top,exclude)*-lock.json",
+    ":(top,exclude)*-lock.yaml",
+    ":(top,exclude)go.sum",
+    ":(top,exclude)*/go.sum",
+    ":(top,exclude)*.min.js",
+    ":(top,exclude)*.min.css",
+]
+
+
+def truncate_text(text, max_chars, max_bytes):
+    truncated = False
+    if len(text) > max_chars:
+        text = text[:max_chars]
+        truncated = True
+    encoded = text.encode("utf-8")
+    if len(encoded) > max_bytes:
+        text = encoded[:max_bytes].decode("utf-8", errors="ignore")
+        truncated = True
+    return text, truncated
+
+
 def main():
     # 1. 引数解析とモデル一覧オプション
     import argparse
@@ -23,7 +48,12 @@ def main():
 
     # 2. Staged の差分を取得
     try:
-        diff = subprocess.check_output(["git", "diff", "--cached"], text=True)
+        diff = subprocess.check_output(
+            ["git", "diff", "--cached"], text=True, errors="replace"
+        )
+        diff_stat = subprocess.check_output(
+            ["git", "diff", "--cached", "--stat"], text=True, errors="replace"
+        )
     except Exception:
         print("Error: Not a git repository or git command failed.", file=sys.stderr)
         sys.exit(1)
@@ -87,12 +117,41 @@ def main():
     elif not provider:
         provider = "agy" if shutil.which("agy") else "copilot"
 
-    # デフォルトモデル (agy の場合は高速な gemini-3.8-flash-low を推奨デフォルトに)
+    # デフォルトモデル (agy の場合は高速な gemini-4-hydrogen-low を推奨デフォルトに)
     if not model and provider == "agy":
-        model = "gemini-3.8-flash-low"
+        model = "gemini-4-hydrogen-low"
 
     model_display = f" ({model})" if model else ""
     print(f"Generating commit message with AI [{provider}{model_display}]...")
+
+    is_win = sys.platform in ("win32", "cygwin", "msys")
+
+    # コマンドライン引数長制限 (ARG_MAX / Windows 8191文字制限) 回避のため差分を安全サイズに収める
+    max_diff_chars = 5_500 if is_win else 30_000
+    max_diff_bytes = 5_500 if is_win else 32_000
+    max_stat_chars = 1_500 if is_win else 4_000
+    max_stat_bytes = 1_500 if is_win else 4_000
+
+    diff_for_prompt = diff
+    if len(diff_for_prompt) > max_diff_chars or len(diff_for_prompt.encode("utf-8")) > max_diff_bytes:
+        try:
+            filtered_diff = subprocess.check_output(
+                ["git", "diff", "--cached", "--", *EXCLUDED_DIFF_PATTERNS],
+                text=True,
+                errors="replace",
+            )
+            if filtered_diff.strip():
+                diff_for_prompt = filtered_diff
+        except Exception:
+            pass
+
+    diff_for_prompt, diff_truncated = truncate_text(diff_for_prompt, max_diff_chars, max_diff_bytes)
+    if diff_truncated:
+        diff_for_prompt += "\n... (diff truncated; see Diff stat above for full list of changed files)"
+
+    stat_for_prompt, stat_truncated = truncate_text(diff_stat.strip(), max_stat_chars, max_stat_bytes)
+    if stat_truncated:
+        stat_for_prompt += "\n... (stat truncated)"
 
     prompt = f"""Generate a Git commit message based on the following diff.
 Follow this EXACT format:
@@ -108,10 +167,11 @@ Rules:
 - The details must be written in Japanese using a bulleted list (- ).
 - Output ONLY the commit message, no markdown code blocks, no intro, no outro.
 
-Diff:
-{diff}"""
+Diff stat:
+{stat_for_prompt}
 
-    is_win = sys.platform in ("win32", "cygwin", "msys")
+Diff:
+{diff_for_prompt}"""
 
     # 3. AI ツール呼び出し
     output = ""
@@ -154,7 +214,13 @@ Diff:
         sys.exit(1)
 
     # 4. .git/COMMIT_EDITMSG に書き込み
-    commit_editmsg = Path(".git/COMMIT_EDITMSG")
+    try:
+        editmsg_path = subprocess.check_output(
+            ["git", "rev-parse", "--git-path", "COMMIT_EDITMSG"], text=True
+        ).strip()
+        commit_editmsg = Path(editmsg_path)
+    except Exception:
+        commit_editmsg = Path(".git/COMMIT_EDITMSG")
     commit_editmsg.write_text(output + "\n", encoding="utf-8")
 
     # 5. クリップボードにコピー

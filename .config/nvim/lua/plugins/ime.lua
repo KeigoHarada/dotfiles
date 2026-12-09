@@ -1,5 +1,6 @@
 return {
   "keaising/im-select.nvim",
+  event = "VeryLazy",
   config = function()
     local is_mac = vim.fn.has("macunix") == 1
     local cmd = is_mac and "im-select" or "zenhan.exe"

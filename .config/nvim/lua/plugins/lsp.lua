@@ -7,12 +7,14 @@ local tools = { "prettier" }
 return {
   {
     "williamboman/mason.nvim",
+    event = "VeryLazy",
     config = function()
       require("mason").setup()
     end,
   },
   {
     "WhoIsSethDaniel/mason-tool-installer.nvim",
+    event = "VeryLazy",
     dependencies = { "williamboman/mason.nvim" },
     config = function()
       require("mason-tool-installer").setup({
@@ -22,6 +24,7 @@ return {
   },
   {
     "williamboman/mason-lspconfig.nvim",
+    event = "VeryLazy",
     dependencies = { "williamboman/mason.nvim", "neovim/nvim-lspconfig" },
     config = function()
       require("mason-lspconfig").setup({
@@ -31,6 +34,7 @@ return {
   },
   {
     "neovim/nvim-lspconfig",
+    event = "VeryLazy",
     dependencies = { "hrsh7th/cmp-nvim-lsp", "williamboman/mason-lspconfig.nvim" },
     config = function()
       local capabilities = require("cmp_nvim_lsp").default_capabilities()
@@ -52,9 +56,29 @@ return {
         end
       end
 
+      -- LSPキーマッピング設定
+      vim.api.nvim_create_autocmd("LspAttach", {
+        group = vim.api.nvim_create_augroup("UserLspConfig", {}),
+        callback = function(ev)
+          local opts = { buffer = ev.buf }
+          vim.keymap.set("n", "K", vim.lsp.buf.hover, vim.tbl_extend("force", opts, { desc = "Hover Documentation" }))
+          vim.keymap.set("i", "<C-k>", vim.lsp.buf.signature_help, vim.tbl_extend("force", opts, { desc = "Signature Help" }))
+        end,
+      })
+
       -- mason-lspconfig v2+ automatically enables installed servers,
       -- but we can explicitly enable them here just in case.
       vim.lsp.enable(servers)
+
+      -- VeryLazy 読み込み前にすでに開かれているバッファにも LSP をアタッチする
+      for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+        if vim.api.nvim_buf_is_loaded(buf) and vim.bo[buf].filetype ~= "" then
+          pcall(vim.api.nvim_exec_autocmds, "FileType", {
+            buffer = buf,
+            group = "nvim.lsp.enable",
+          })
+        end
+      end
     end,
   }
 }
